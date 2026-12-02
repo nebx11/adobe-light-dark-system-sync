@@ -139,7 +139,10 @@ function Set-IllustratorPrefsFile([double]$value) {
 
 # --------------------------------------------------------------- watcher ----
 $mutex = New-Object Threading.Mutex($false, 'Local\AdobeThemeSync')
-if (-not $Once -and -not $mutex.WaitOne(0)) { exit }   # already running
+if (-not $Once) {
+    $owned = try { $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }   # previous copy was killed: lock is ours now
+    if (-not $owned) { exit }   # already running
+}
 
 $state = @{}   # per app: Key ("pid|mode" done), Job, Started, Fails, NextTry, Seen
 foreach ($a in $Apps) { $state[$a.Name] = @{ Key = $null; Job = $null; Fails = 0; NextTry = [datetime]::MinValue; Seen = $null } }
