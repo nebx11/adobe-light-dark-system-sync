@@ -11,10 +11,10 @@ Windows 11 can switch between light and dark mode (manually, or on a schedule wi
 | App | What happens when Windows switches |
 |---|---|
 | **Photoshop** | Switches live |
-| **InDesign** | Switches live (the Home screen catches up a few seconds later) |
+| **InDesign** | Switches live, within about 3 seconds, through a small startup script inside InDesign. Restart InDesign once after installing so the script loads. |
 | **Illustrator** | Saves the new brightness; shows it the **next time Illustrator starts**. Illustrator has no way to repaint its UI from a script. |
 
-Apps that are closed get the right theme when they're launched.
+Apps that are closed get the right theme when they're launched. The watcher only ever connects to apps that are already open, and nothing in it can start a copy of an app.
 
 ## Install
 
@@ -28,7 +28,8 @@ No admin rights needed. The installer:
 
 - copies the files to `%LOCALAPPDATA%\AdobeThemeSync`
 - builds a tiny launcher (`AdobeThemeSwitcher.exe`) with the built-in .NET compiler, so it shows up by name in **Settings → Apps → Startup**
-- adds it to your Startup folder and starts it
+- adds `InDesignThemeSync.jsx` to InDesign's user `startup scripts` folder
+- adds the launcher to your Startup folder and starts it as a normal user, even when you run the installer from an admin window
 
 After installing you can delete the downloaded folder.
 
@@ -76,16 +77,17 @@ The log is at `%LOCALAPPDATA%\AdobeThemeSync\log.txt`.
 ## How it works
 
 - It waits on `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme` with `RegNotifyChangeKeyValue`, so a theme change is picked up straight away without polling. Every 5 seconds it also checks for newly launched apps. Idle cost is about 0.02% CPU.
-- Running apps get a short script through their COM scripting interface:
+- **Photoshop and Illustrator:** the watcher attaches to the running app through the Running Object Table (`GetActiveObject`). It never uses `New-Object`/`CoCreateInstance`, because when attaching fails, those make Windows start another copy of the app in automation mode, which stalls the one you're using. It reads the current brightness first and only changes it if it's different.
   - Photoshop: Action Manager `set` on `interfacePrefs.kuiBrightnessLevel`
-  - InDesign: `app.generalPreferences.uiBrightnessPreference`
   - Illustrator: `app.preferences.setRealPreference("uiBrightness", …)`, plus the `/uiBrightness` line in `Adobe Illustrator Cloud Prefs`, so the value is right on the next launch
-- Each call runs in its own background job with a timeout, so an app stuck on a modal dialog can't freeze the watcher. It retries later.
+- **InDesign** doesn't register in the Running Object Table, so nothing attaches to it. The watcher writes the target brightness to `%APPDATA%\AdobeThemeSync\indesign-brightness.txt`. `InDesignThemeSync.jsx` runs inside InDesign as an idle task: at most every 3 seconds it checks the file's timestamp, and only reads the file when it has changed.
+- Each call runs in its own background job with a 30-second timeout, so an app stuck on a modal dialog can't freeze the watcher. If an app can't be updated, the watcher tries 3 times (after 20 s and then 40 s) and then leaves it alone until the theme changes again or the app restarts.
+- The watcher won't run as administrator, because an admin process can't attach to apps running as a normal user.
 
 ## Notes
 
 - Tested on Windows 11 with Photoshop (Beta) 28.2, Illustrator (Beta) 31.1 and InDesign 2027 (22.0).
-- With several versions of one app installed, only the version Windows uses for scripting (the `Photoshop.Application`, `Illustrator.Application` and `InDesign.Application` COM registrations) is switched.
+- With several versions of Photoshop or Illustrator installed, only the version Windows uses for scripting (the `Photoshop.Application` and `Illustrator.Application` COM registrations) is switched. The InDesign script is installed for every InDesign version found.
 - Windows only (macOS would need an AppleScript/`osascript` version).
 
 ## Using your own icon

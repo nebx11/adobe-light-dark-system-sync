@@ -24,6 +24,14 @@ $watcher = $watcher.Replace("Dark  = @{ Photoshop = 'kPanelBrightnessDarkGray'",
 [IO.File]::WriteAllText((Join-Path $dest 'AdobeThemeSync.ps1'), $watcher)
 Copy-Item (Join-Path $PSScriptRoot 'Uninstall.ps1') $dest -Force
 
+# --- InDesign: install the startup script into every InDesign version's user Scripts folder
+foreach ($scripts in Get-ChildItem "$env:APPDATA\Adobe\InDesign\Version *\*\Scripts" -Directory -ErrorAction SilentlyContinue) {
+    $startupDir = Join-Path $scripts.FullName 'startup scripts'
+    New-Item -ItemType Directory -Force $startupDir | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'InDesignThemeSync.jsx') $startupDir -Force
+    Write-Host "InDesign startup script -> $startupDir (takes effect next time InDesign starts)"
+}
+
 # --- launcher exe: its version info is what Startup apps / Task Manager display
 $exe = Join-Path $dest 'AdobeThemeSwitcher.exe'
 $src = Join-Path $env:TEMP 'AdobeThemeSwitcher.cs'
@@ -74,7 +82,7 @@ $s.WorkingDirectory = $dest
 $s.Description = 'Syncs Photoshop, Illustrator and InDesign theme with Windows light/dark mode'
 $s.Save()
 
-# Start it fully detached (via WMI) so it keeps running after this installer's window/session closes
-$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$exe`""; CurrentDirectory = $dest }
-if ($r.ReturnValue -ne 0) { Start-Process -FilePath $exe }
+# Start it through Explorer: it then runs as a normal (non-admin) user even if this installer
+# was run from an admin window, and keeps running after this window closes.
+Start-Process explorer.exe -ArgumentList "`"$exe`""
 Write-Host "Installed to $dest and started. Log: $dest\log.txt"

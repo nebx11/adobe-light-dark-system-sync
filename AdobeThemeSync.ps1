@@ -9,7 +9,9 @@
 
   How each app is handled:
     Photoshop   - switches live (Action Manager, interfacePrefs.kuiBrightnessLevel)
-    InDesign    - switches live (app.generalPreferences.uiBrightnessPreference)
+    InDesign    - switches live via its own startup script (InDesignThemeSync.jsx), which
+                  reads a state file this watcher writes; nothing attaches to InDesign
+    Apps are only ever attached to when already running; nothing here can start a copy of them.
     Illustrator - no live switch is possible from scripting; the preference is
                   set in memory AND written to "Adobe Illustrator Cloud Prefs",
                   so it shows the right theme the next time Illustrator starts.
@@ -28,8 +30,9 @@ $Themes = @{
     Light = @{ Photoshop = 'kPanelBrightnessOriginal'; InDesign = 1.0; Illustrator = 1.0 }
 }
 $AppCheckSeconds = 5     # how often to look for newly launched apps (theme changes are instant, event-driven)
-$JobTimeoutSec  = 120    # give up on an app that does not answer (e.g. a modal dialog is open)
-$StartupDelay   = 8      # seconds to wait after an app's window appears before talking to it
+$JobTimeoutSec  = 30     # give up on an app that does not answer (e.g. a modal dialog is open)
+$StartupDelay   = 20     # seconds to wait after an app's window appears before talking to it
+$MaxTries       = 3      # attempts per app before leaving it alone (until the theme changes or it restarts)
 # ---------------------------------------------------------------------------
 
 $ErrorActionPreference = 'Stop'
@@ -81,7 +84,9 @@ function Get-WindowsMode {
 
 $Apps = @(
     @{ Name = 'Photoshop';   Process = 'Photoshop';   ProgId = 'Photoshop.Application' }
-    @{ Name = 'InDesign';    Process = 'InDesign';    ProgId = 'InDesign.Application' }
+    # InDesign isn't attached to from here: it doesn't register as a running object, so the only
+    # COM route would risk launching a second copy. InDesignThemeSync.jsx (a startup script inside
+    # InDesign) applies the theme from the state file written by Set-InDesignStateFile instead.
     @{ Name = 'Illustrator'; Process = 'Illustrator'; ProgId = 'Illustrator.Application' }
 )
 
@@ -103,7 +108,6 @@ executeAction(charIDToTypeID('setd'), d, DialogModes.NO);
 "@
         }
         # Only touch the setting when it differs: every change makes the app redraw its whole UI.
-        'InDesign'    { $v = $value.ToString($Inv); "if (Math.abs(app.generalPreferences.uiBrightnessPreference - $v) < 0.01) { 'ok-same'; } else { app.generalPreferences.uiBrightnessPreference = $v; 'ok'; }" }
         'Illustrator' { $v = $value.ToString($Inv); "if (Math.abs(app.preferences.getRealPreference('uiBrightness') - $v) < 0.01) { 'ok-same'; } else { app.preferences.setRealPreference('uiBrightness', $v); 'ok'; }" }
     }
 }
@@ -111,11 +115,28 @@ executeAction(charIDToTypeID('setd'), d, DialogModes.NO);
 # Runs in a separate process so a frozen/modal app can never hang the watcher.
 $ApplyJob = {
     param($app, $progId, $processName, $js)
-    # Re-check right before attaching so COM never launches an app that just closed.
     if (-not (Get-Process -Name $processName -ErrorAction SilentlyContinue)) { return 'skipped: not running' }
-    $o = New-Object -ComObject $progId
-    if ($app -eq 'InDesign') { [string]$o.DoScript($js, 1246973031) }   # ScriptLanguage.JAVASCRIPT
-    else                     { [string]$o.DoJavaScript($js) }
+    # Attach ONLY to an instance that is already running (Running Object Table).
+    # Never use New-Object/CoCreateInstance here: if attaching fails, COM would try to
+    # start another copy of the app in automation mode, which stalls the one you're using.
+    try { $o = [Runtime.InteropServices.Marshal]::GetActiveObject($progId) }
+    catch { return "notattached: $($_.Exception.Message)" }
+    [string]$o.DoJavaScript($js)
+}
+
+# InDesign picks this file up itself (see InDesignThemeSync.jsx). %APPDATA% (Roaming) is used
+# because InDesign's Folder.userData points there.
+function Set-InDesignStateFile([double]$value) {
+    try {
+        $dir = Join-Path $env:APPDATA 'AdobeThemeSync'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $f = Join-Path $dir 'indesign-brightness.txt'
+        $num = $value.ToString('0.0###', $Inv)
+        if (-not (Test-Path $f) -or (Get-Content $f -Raw).Trim() -ne $num) {
+            [IO.File]::WriteAllText($f, $num)
+            Write-Log "InDesign state file -> $num"
+        }
+    } catch { Write-Log "InDesign state file write failed: $($_.Exception.Message)" }
 }
 
 function Set-IllustratorPrefsFile([double]$value) {
@@ -138,6 +159,13 @@ function Set-IllustratorPrefsFile([double]$value) {
 }
 
 # --------------------------------------------------------------- watcher ----
+# An admin (elevated) process can't attach to apps running as a normal user, so don't even try.
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin) {
+    Write-Log 'Not starting: running as administrator. Start it from the Startup shortcut or sign out and back in.'
+    exit
+}
+
 $mutex = New-Object Threading.Mutex($false, 'Local\AdobeThemeSync')
 if (-not $Once) {
     $owned = try { $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $true }   # previous copy was killed: lock is ours now
@@ -155,6 +183,7 @@ while ($true) {
     if ($mode -ne $lastMode) {
         if ($lastMode) { Write-Log "Windows theme changed -> $mode" }
         Set-IllustratorPrefsFile $Themes[$mode].Illustrator
+        Set-InDesignStateFile $Themes[$mode].InDesign
         foreach ($s in $state.Values) { $s.Fails = 0; $s.NextTry = [datetime]::MinValue }
         $lastMode = $mode
     }
@@ -181,13 +210,14 @@ while ($true) {
                     # app closed meanwhile; nothing to do
                 } else {
                     $s.Fails++
-                    $s.NextTry = (Get-Date).AddSeconds([math]::Min(300, 10 * $s.Fails))
-                    Write-Log "$($a.Name) apply failed (try $($s.Fails)): $out"
+                    $s.NextTry = (Get-Date).AddSeconds(20 * [math]::Pow(2, $s.Fails - 1))   # 20 s, 40 s, then give up
+                    $more = if ($s.Fails -ge $MaxTries) { ' - giving up until the theme changes or the app restarts' } else { ' - will retry' }
+                    Write-Log "$($a.Name) not updated (try $($s.Fails)/$MaxTries): $out$more"
                 }
             } elseif (((Get-Date) - $s.Started).TotalSeconds -gt $JobTimeoutSec) {
                 Stop-Job $j; Remove-Job $j -Force; $s.Job = $null
-                $s.Fails++; $s.NextTry = (Get-Date).AddSeconds([math]::Min(300, 10 * $s.Fails))
-                Write-Log "$($a.Name) did not respond within $JobTimeoutSec s (modal dialog open?) - will retry"
+                $s.Fails++; $s.NextTry = (Get-Date).AddSeconds(20 * [math]::Pow(2, $s.Fails - 1))
+                Write-Log "$($a.Name) did not respond within $JobTimeoutSec s (modal dialog open?) (try $($s.Fails)/$MaxTries)"
             }
             continue
         }
@@ -196,7 +226,8 @@ while ($true) {
         if (-not $proc) { $s.Key = $null; $s.Seen = $null; continue }
 
         $key = "$($proc.Id)|$mode"
-        if ($s.Key -eq $key -or (Get-Date) -lt $s.NextTry -or $s.Fails -ge 10) { continue }
+        if ($s.FailPid -ne $proc.Id) { $s.Fails = 0; $s.NextTry = [datetime]::MinValue; $s.FailPid = $proc.Id }   # new app instance: fresh tries
+        if ($s.Key -eq $key -or (Get-Date) -lt $s.NextTry -or $s.Fails -ge $MaxTries) { continue }
 
         # Freshly launched app: wait until its main window exists, then a little longer.
         if ($proc.MainWindowHandle -eq [IntPtr]::Zero) { continue }
