@@ -2,6 +2,12 @@
 #  - copies the watcher + uninstaller to %LOCALAPPDATA%\AdobeThemeSync
 #  - builds a tiny launcher exe so Windows "Startup apps" shows a proper name
 #  - adds a Startup shortcut so it runs at every sign-in, and starts it now
+#
+# Optional: choose Photoshop's shade for Windows dark mode, e.g.
+#   .\Install.ps1 -PhotoshopDark MediumGray
+param(
+    [ValidateSet('DarkGray', 'MediumGray', 'LightGray')][string]$PhotoshopDark = 'DarkGray'
+)
 $ErrorActionPreference = 'Stop'
 $AppName = 'Adobe Theme Light Dark Switcher'
 $dest    = Join-Path $env:LOCALAPPDATA 'AdobeThemeSync'
@@ -13,7 +19,9 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
     Where-Object { $_.CommandLine -like '*AdobeThemeSync.ps1*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
-Copy-Item (Join-Path $PSScriptRoot 'AdobeThemeSync.ps1') $dest -Force
+$watcher = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'AdobeThemeSync.ps1'))
+$watcher = $watcher.Replace("Dark  = @{ Photoshop = 'kPanelBrightnessDarkGray'", "Dark  = @{ Photoshop = 'kPanelBrightness$PhotoshopDark'")
+[IO.File]::WriteAllText((Join-Path $dest 'AdobeThemeSync.ps1'), $watcher)
 Copy-Item (Join-Path $PSScriptRoot 'Uninstall.ps1') $dest -Force
 
 # --- launcher exe: its version info is what Startup apps / Task Manager display

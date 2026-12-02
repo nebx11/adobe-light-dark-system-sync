@@ -32,6 +32,14 @@ No admin rights needed. The installer:
 
 After installing you can delete the downloaded folder.
 
+To use a lighter Photoshop shade in dark mode, pass `-PhotoshopDark MediumGray` (or `LightGray`) to the installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -PhotoshopDark MediumGray
+```
+
+> Run the installer from a normal PowerShell or Terminal window. If you run it from inside a packaged (MSIX) app's shell, Windows may redirect `%LOCALAPPDATA%` into that app's private storage, and the watcher won't start at sign-in.
+
 ## Uninstall
 
 ```powershell
