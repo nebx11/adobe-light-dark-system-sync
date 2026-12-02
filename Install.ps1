@@ -1,0 +1,68 @@
+# Installs "Adobe Theme Light Dark Switcher" for the current user (no admin needed):
+#  - copies the watcher + uninstaller to %LOCALAPPDATA%\AdobeThemeSync
+#  - builds a tiny launcher exe so Windows "Startup apps" shows a proper name
+#  - adds a Startup shortcut so it runs at every sign-in, and starts it now
+$ErrorActionPreference = 'Stop'
+$AppName = 'Adobe Theme Light Dark Switcher'
+$dest    = Join-Path $env:LOCALAPPDATA 'AdobeThemeSync'
+$startup = [Environment]::GetFolderPath('Startup')
+New-Item -ItemType Directory -Force $dest | Out-Null
+
+# Stop a running copy before replacing it
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object { $_.CommandLine -like '*AdobeThemeSync.ps1*' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+Copy-Item (Join-Path $PSScriptRoot 'AdobeThemeSync.ps1') $dest -Force
+Copy-Item (Join-Path $PSScriptRoot 'Uninstall.ps1') $dest -Force
+
+# --- launcher exe: its version info is what Startup apps / Task Manager display
+$exe = Join-Path $dest 'AdobeThemeSwitcher.exe'
+$src = Join-Path $env:TEMP 'AdobeThemeSwitcher.cs'
+@"
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+[assembly: AssemblyTitle("$AppName")]
+[assembly: AssemblyDescription("$AppName")]
+[assembly: AssemblyProduct("$AppName")]
+[assembly: AssemblyCompany("AdobeThemeSync")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+static class Program {
+    static void Main() {
+        string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+        var psi = new ProcessStartInfo("powershell.exe",
+            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(dir, "AdobeThemeSync.ps1") + "\"");
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.WorkingDirectory = dir;
+        Process.Start(psi);
+    }
+}
+"@ | Set-Content -Path $src -Encoding UTF8
+
+$csc  = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$ico  = Join-Path $PSScriptRoot 'assets\icon.ico'
+$iconArg = @()
+if (Test-Path $ico) { $iconArg += "/win32icon:$ico" }
+Remove-Item (Join-Path $dest 'switcher.ico') -ErrorAction SilentlyContinue   # left over from older installs
+Remove-Item $exe -Force -ErrorAction SilentlyContinue
+$cscOut = & $csc /nologo /target:winexe /optimize "/out:$exe" $iconArg $src
+if (-not (Test-Path $exe)) { throw "Could not build launcher:`n$($cscOut -join "`n")" }
+Remove-Item $src -ErrorAction SilentlyContinue
+
+# --- Startup shortcut (remove the old conhost-based one if present)
+Remove-Item (Join-Path $startup 'AdobeThemeSync.lnk') -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder' -Name 'AdobeThemeSync.lnk' -ErrorAction SilentlyContinue
+
+$lnk = Join-Path $startup "$AppName.lnk"
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$s.TargetPath = $exe
+$s.WorkingDirectory = $dest
+$s.Description = 'Syncs Photoshop, Illustrator and InDesign theme with Windows light/dark mode'
+$s.Save()
+
+Start-Process -FilePath $exe
+Write-Host "Installed to $dest and started. Log: $dest\log.txt"
