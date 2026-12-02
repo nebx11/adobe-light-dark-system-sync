@@ -27,7 +27,7 @@ $Themes = @{
     Dark  = @{ Photoshop = 'kPanelBrightnessDarkGray'; InDesign = 0.0; Illustrator = 0.0 }
     Light = @{ Photoshop = 'kPanelBrightnessOriginal'; InDesign = 1.0; Illustrator = 1.0 }
 }
-$PollSeconds    = 3      # how often to check the Windows theme / running apps
+$AppCheckSeconds = 5     # how often to look for newly launched apps (theme changes are instant, event-driven)
 $JobTimeoutSec  = 120    # give up on an app that does not answer (e.g. a modal dialog is open)
 $StartupDelay   = 8      # seconds to wait after an app's window appears before talking to it
 # ---------------------------------------------------------------------------
@@ -49,10 +49,34 @@ function Write-Log([string]$msg) {
     if ($Once) { Write-Host $line }
 }
 
+# Sleeps with zero CPU until the theme registry key changes (or a timeout passes).
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32;
+public sealed class ThemeKeyWatcher {
+    [DllImport("advapi32.dll")]
+    static extern int RegNotifyChangeKeyValue(IntPtr hKey, bool subtree, int filter, IntPtr hEvent, bool async);
+    readonly RegistryKey key;
+    readonly AutoResetEvent ev = new AutoResetEvent(false);
+    public ThemeKeyWatcher() {
+        key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", false);
+        Arm();
+    }
+    void Arm() {
+        // REG_NOTIFY_CHANGE_LAST_SET = 4
+        RegNotifyChangeKeyValue(key.Handle.DangerousGetHandle(), false, 4, ev.SafeWaitHandle.DangerousGetHandle(), true);
+    }
+    public bool Wait(int ms) { bool changed = ev.WaitOne(ms); if (changed) Arm(); return changed; }
+    public int AppsUseLightTheme { get { object v = key.GetValue("AppsUseLightTheme"); return v == null ? 1 : (int)v; } }
+}
+'@
+$ThemeKey = New-Object ThemeKeyWatcher
+
 function Get-WindowsMode {
     if ($Mode) { return $Mode }
-    $v = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction SilentlyContinue
-    if ($v -eq 0) { 'Dark' } else { 'Light' }
+    if ($ThemeKey.AppsUseLightTheme -eq 0) { 'Dark' } else { 'Light' }
 }
 
 $Apps = @(
@@ -158,7 +182,7 @@ while ($true) {
             continue
         }
 
-        $proc = Get-Process -Name $a.Process -ErrorAction SilentlyContinue | Select-Object -First 1
+        $proc = [Diagnostics.Process]::GetProcessesByName($a.Process) | Select-Object -First 1
         if (-not $proc) { $s.Key = $null; $s.Seen = $null; continue }
 
         $key = "$($proc.Id)|$mode"
@@ -182,5 +206,9 @@ while ($true) {
         Start-Sleep -Milliseconds 500
         continue
     }
-    Start-Sleep -Seconds $PollSeconds
+    if ($state.Values | Where-Object { $_.Job }) {
+        Start-Sleep -Milliseconds 500          # an app is being updated; check back soon
+    } else {
+        [void]$ThemeKey.Wait($AppCheckSeconds * 1000)   # idle: sleep until theme changes or next app check
+    }
 }
