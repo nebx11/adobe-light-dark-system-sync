@@ -66,5 +66,7 @@ $s.WorkingDirectory = $dest
 $s.Description = 'Syncs Photoshop, Illustrator and InDesign theme with Windows light/dark mode'
 $s.Save()
 
-Start-Process -FilePath $exe
+# Start it fully detached (via WMI) so it keeps running after this installer's window/session closes
+$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "`"$exe`""; CurrentDirectory = $dest }
+if ($r.ReturnValue -ne 0) { Start-Process -FilePath $exe }
 Write-Host "Installed to $dest and started. Log: $dest\log.txt"
