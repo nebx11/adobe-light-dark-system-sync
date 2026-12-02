@@ -92,16 +92,19 @@ function Get-AppScript([string]$app, $value) {
 var r = new ActionReference();
 r.putProperty(charIDToTypeID('Prpr'), stringIDToTypeID('interfacePrefs'));
 r.putEnumerated(charIDToTypeID('capp'), charIDToTypeID('Ordn'), charIDToTypeID('Trgt'));
+var cur = typeIDToStringID(executeActionGet(r).getObjectValue(stringIDToTypeID('interfacePrefs')).getEnumerationValue(stringIDToTypeID('kuiBrightnessLevel')));
+if (cur == '$value') { 'ok-same'; } else {
 var d = new ActionDescriptor(); d.putReference(charIDToTypeID('null'), r);
 var p = new ActionDescriptor();
 p.putEnumerated(stringIDToTypeID('kuiBrightnessLevel'), stringIDToTypeID('uiBrightness'), stringIDToTypeID('$value'));
 d.putObject(charIDToTypeID('T   '), stringIDToTypeID('interfacePrefs'), p);
 executeAction(charIDToTypeID('setd'), d, DialogModes.NO);
-'ok';
+'ok'; }
 "@
         }
-        'InDesign'    { "app.generalPreferences.uiBrightnessPreference = $($value.ToString($Inv)); 'ok';" }
-        'Illustrator' { "app.preferences.setRealPreference('uiBrightness', $($value.ToString($Inv))); 'ok';" }
+        # Only touch the setting when it differs: every change makes the app redraw its whole UI.
+        'InDesign'    { $v = $value.ToString($Inv); "if (Math.abs(app.generalPreferences.uiBrightnessPreference - $v) < 0.01) { 'ok-same'; } else { app.generalPreferences.uiBrightnessPreference = $v; 'ok'; }" }
+        'Illustrator' { $v = $value.ToString($Inv); "if (Math.abs(app.preferences.getRealPreference('uiBrightness') - $v) < 0.01) { 'ok-same'; } else { app.preferences.setRealPreference('uiBrightness', $v); 'ok'; }" }
     }
 }
 
@@ -165,8 +168,12 @@ while ($true) {
                 $s.Job = $null
                 if ($out -match '^ok') {
                     $s.Key = $s.PendingKey; $s.Fails = 0
-                    $note = if ($a.Name -eq 'Illustrator') { ' (shows after Illustrator restarts)' } else { '' }
-                    Write-Log "$($a.Name) -> $($s.PendingMode)$note"
+                    if ($out -match '^ok-same') {
+                        Write-Log "$($a.Name) already $($s.PendingMode) - left alone"
+                    } else {
+                        $note = if ($a.Name -eq 'Illustrator') { ' (shows after Illustrator restarts)' } else { '' }
+                        Write-Log "$($a.Name) -> $($s.PendingMode)$note"
+                    }
                 } elseif ($out -match '^skipped') {
                     # app closed meanwhile; nothing to do
                 } else {
