@@ -80,11 +80,9 @@ The log is at `%LOCALAPPDATA%\AdobeThemeSync\log.txt`.
 - With several versions of one app installed, only the version Windows uses for scripting (the `Photoshop.Application`, `Illustrator.Application` and `InDesign.Application` COM registrations) is switched.
 - Windows only (macOS would need an AppleScript/`osascript` version).
 
-## Rebuilding the icon
+## Using your own icon
 
-```powershell
-python assets\make_icon.py   # needs Pillow
-```
+Save an `.ico` file as `assets\custom.ico` before running `Install.ps1`, and the launcher uses it in place of the default icon. Git ignores this file.
 
 ---
 

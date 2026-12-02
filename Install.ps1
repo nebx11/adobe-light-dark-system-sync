@@ -44,7 +44,9 @@ static class Program {
 "@ | Set-Content -Path $src -Encoding UTF8
 
 $csc  = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$ico  = Join-Path $PSScriptRoot 'assets\icon.ico'
+# Put your own icon at assets\custom.ico to use it instead of the default (custom.ico is git-ignored)
+$ico  = Join-Path $PSScriptRoot 'assets\custom.ico'
+if (-not (Test-Path $ico)) { $ico = Join-Path $PSScriptRoot 'assets\icon.ico' }
 $iconArg = @()
 if (Test-Path $ico) { $iconArg += "/win32icon:$ico" }
 Remove-Item (Join-Path $dest 'switcher.ico') -ErrorAction SilentlyContinue   # left over from older installs

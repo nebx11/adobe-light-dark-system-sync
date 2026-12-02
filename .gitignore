@@ -2,3 +2,4 @@
 *.log
 log.txt
 __pycache__/
+assets/custom.ico
