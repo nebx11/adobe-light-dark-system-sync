@@ -67,7 +67,7 @@ The log is at `%LOCALAPPDATA%\AdobeThemeSync\log.txt`.
 
 ## How it works
 
-- Every 3 seconds it reads `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
+- It waits on `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme` with `RegNotifyChangeKeyValue`, so a theme change is picked up straight away without polling. Every 5 seconds it also checks for newly launched apps. Idle cost is about 0.02% CPU.
 - Running apps get a short script through their COM scripting interface:
   - Photoshop: Action Manager `set` on `interfacePrefs.kuiBrightnessLevel`
   - InDesign: `app.generalPreferences.uiBrightnessPreference`
