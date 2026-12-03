@@ -189,13 +189,15 @@ $lastMode = $null
 Write-Log "Started (mode: $(Get-WindowsMode))"
 
 while ($true) {
-    $mode = Get-WindowsMode
-    if ($mode -ne $lastMode) {
-        if ($lastMode) { Write-Log "Windows theme changed -> $mode" }
-        Set-IllustratorPrefsFile $Themes[$mode].Illustrator
-        Set-InDesignStateFile $Themes[$mode].InDesign
+    # Not "$mode": PowerShell names ignore case, so that would overwrite the -Mode parameter and
+    # freeze the watcher on the first theme it saw.
+    $winMode = Get-WindowsMode
+    if ($winMode -ne $lastMode) {
+        if ($lastMode) { Write-Log "Windows theme changed -> $winMode" }
+        Set-IllustratorPrefsFile $Themes[$winMode].Illustrator
+        Set-InDesignStateFile $Themes[$winMode].InDesign
         foreach ($s in $state.Values) { $s.Fails = 0; $s.NextTry = [datetime]::MinValue }
-        $lastMode = $mode
+        $lastMode = $winMode
     }
 
     foreach ($a in $Apps) {
@@ -235,7 +237,7 @@ while ($true) {
         $proc = [Diagnostics.Process]::GetProcessesByName($a.Process) | Select-Object -First 1
         if (-not $proc) { $s.Key = $null; $s.Seen = $null; continue }
 
-        $key = "$($proc.Id)|$mode"
+        $key = "$($proc.Id)|$winMode"
         if ($s.FailPid -ne $proc.Id) { $s.Fails = 0; $s.NextTry = [datetime]::MinValue; $s.FailPid = $proc.Id }   # new app instance: fresh tries
         if ($s.Key -eq $key -or (Get-Date) -lt $s.NextTry -or $s.Fails -ge $MaxTries) { continue }
 
@@ -245,9 +247,9 @@ while ($true) {
         $justLaunched = ((Get-Date) - $proc.StartTime).TotalSeconds -lt 120
         if ($justLaunched -and ((Get-Date) - $s.Seen.At).TotalSeconds -lt $StartupDelay) { continue }
 
-        $value = $Themes[$mode][$a.Name]
+        $value = $Themes[$winMode][$a.Name]
         $js = Get-AppScript $a.Name $value
-        $s.PendingKey = $key; $s.PendingMode = $mode; $s.Started = Get-Date
+        $s.PendingKey = $key; $s.PendingMode = $winMode; $s.Started = Get-Date
         $s.Job = Start-Job -ScriptBlock $ApplyJob -ArgumentList $a.Name, $a.ProgId, $a.Process, $js
     }
 
