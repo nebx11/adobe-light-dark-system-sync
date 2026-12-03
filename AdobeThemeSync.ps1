@@ -61,18 +61,28 @@ using Microsoft.Win32;
 public sealed class ThemeKeyWatcher {
     [DllImport("advapi32.dll")]
     static extern int RegNotifyChangeKeyValue(IntPtr hKey, bool subtree, int filter, IntPtr hEvent, bool async);
-    readonly RegistryKey key;
+    const string Path = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    RegistryKey notifyKey;
     readonly AutoResetEvent ev = new AutoResetEvent(false);
-    public ThemeKeyWatcher() {
-        key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", false);
-        Arm();
-    }
+    public ThemeKeyWatcher() { Arm(); }
+    // Re-open the key every time: theme tools can replace the key, and a handle kept from
+    // before that keeps showing the old value and never fires again.
     void Arm() {
-        // REG_NOTIFY_CHANGE_LAST_SET = 4
-        RegNotifyChangeKeyValue(key.Handle.DangerousGetHandle(), false, 4, ev.SafeWaitHandle.DangerousGetHandle(), true);
+        if (notifyKey != null) notifyKey.Dispose();
+        notifyKey = Registry.CurrentUser.OpenSubKey(Path, false);
+        if (notifyKey == null) return;
+        // REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET = 1 | 4
+        RegNotifyChangeKeyValue(notifyKey.Handle.DangerousGetHandle(), false, 5, ev.SafeWaitHandle.DangerousGetHandle(), true);
     }
-    public bool Wait(int ms) { bool changed = ev.WaitOne(ms); if (changed) Arm(); return changed; }
-    public int AppsUseLightTheme { get { object v = key.GetValue("AppsUseLightTheme"); return v == null ? 1 : (int)v; } }
+    public bool Wait(int ms) { bool changed = ev.WaitOne(ms); Arm(); return changed; }
+    public int AppsUseLightTheme {
+        get {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Path, false)) {
+                object v = k == null ? null : k.GetValue("AppsUseLightTheme");
+                return v == null ? 1 : Convert.ToInt32(v);
+            }
+        }
+    }
 }
 '@
 $ThemeKey = New-Object ThemeKeyWatcher
